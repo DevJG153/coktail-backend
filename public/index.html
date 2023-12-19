@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+   <meta charset="UTF-8">
+   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+   <title>kakao login test</title>
+   <script src="https://ajax.googleapis.com/ajax/libs/jquery/3.5.1/jquery.min.js"></script>
+</head>
+
+<body>
+   <a href="/api/v1/auth/kakao/redirectLogin">login</a>
+   <button id="refresh">Refresh Token</button>
+   <button id="logout">Logout</button>
+   <a href="/api/v1/auth/kakao/redirectWithdrawal">withdrawal</a>
+
+   <script>
+      $('#refresh').click(function () {
+         $.post('/api/v1/auth/kakao/user', function (data) {
+            console.log(data);
+         });
+      });
+      // $('#logout').click(function () {
+      //    $.post('/api/v1/users/logout', function (data) {
+      //       console.log(data);
+      //    });
+      // });
+      $('#logout').click(function () {
+         $.ajax({
+            url: '/api/v1/users/logout',
+            type: 'DELETE',
+            success: function(result) {
+               console.log(result);
+            }
+         });
+      });
+   </script>
+</body>
+
+</html>
