@@ -10,11 +10,11 @@ const DiyRecipeSchema = new Schema({
    description: { type: String },
    ingredient: { type: String, required: true, },
    tags: [{ type: String }],
-   recipe: [{
+   recipes: [{
       image: { type: String },
       content: { type: String }
    }],
-   abv: { type: Number, required: true }, // 도수
+   abv: { type: Number, min: 1, max: 5, required: true  }, // 도수
    sweet: { type: Number, min: 1, max: 5, required: true, }, // 당도
    bitter: { type: Number, min: 1, max: 5, required: true, }, //쓴맛
    sour: { type: Number, min: 1, max: 5, required: true, }, // 신맛
@@ -22,12 +22,6 @@ const DiyRecipeSchema = new Schema({
    wishes: [{ type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true }],
 }, {
    timestamps: true, versionKey: false
-});
-// DIY레시피 삭제전 리뷰와 유저의 위시에서 삭제
-DiyRecipeSchema.pre('remove', async function (next) {
-   await this.model('DiyRecipeReview').deleteMany({ _id: { $in: this.review } });
-   await this.model('User').updateMany({ "wish.diyRecipe": this._id }, { $pull: { wish: this._id } });
-   next();
 });
 
 const DiyRecipe = mongoose.model('DiyRecipe', DiyRecipeSchema);

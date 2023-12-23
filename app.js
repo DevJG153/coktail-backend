@@ -1,7 +1,7 @@
 const express = require('express');
 const mongoose = require('mongoose');
 const app = express();
-const cors = require('express');
+const cors = require('cors');
 const logger = require('morgan');
 const cookieParser = require('cookie-parser');
 const connectMongoDB = require('./db');
@@ -11,11 +11,13 @@ const router = require('./routes');
 connectMongoDB(); // 몽고DB 연결
 
 // 개발환경에서만 cors 사용
-const isDevelopment = config.nodeEnv !== 'production';
+const isDevelopment = config.nodeEnv !== 'production ';
+
 if (isDevelopment) {
   app.use(
     cors({
-      origin: config.frontendURI, // 출처 허용 옵션
+      // origin: config.frontendURI, // 출처 허용 옵션
+      origin:'*',
       credentials: true, // 사용자 인증이 필요한 리소스(쿠키 등) 접근
     }));
   app.use(logger('dev'));
@@ -27,6 +29,7 @@ app.use(cookieParser());
 
 //^ 백엔드 테스트시 아래 주석 해제
 // app.use(express.static('public'));
+app.use(express.static('images'));
 
 app.use("/api", router);
 
@@ -39,7 +42,6 @@ app.use(function (err, req, res, next) {
     res.status(err.status || 500).json({ message: err.message });
   }
 });
-
 
 app
   .listen(config.port, () =>
