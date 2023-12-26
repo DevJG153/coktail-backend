@@ -1,7 +1,9 @@
 const { default: mongoose } = require('mongoose');
 const { Base, Cocktail, CocktailReview } = require('../models');
 const { BadRequestError, NotFoundError, ConflictError, InternalServerError } = require('../utils/customError');
-const setPrameter = require('../utils/setParameter');
+const setParameter = require('../utils/setParameter');
+const fs = require('fs').promises;
+const path = require('path');
 
 const cocktailService = {
    //* 맞춤 추천 칵테일
@@ -67,11 +69,11 @@ const cocktailService = {
       });
       return result;
    },
-   //*
-   async getCocktailList(query) {
-      const { cursorId, sort, cursorValue, perPage, abv, sweet, bitter, sour, base } = query;
+   //*칵테일 목록 조회
+   async getCocktailList(user, query) {
+      const { cursorId, sort, cursorValue, page, perPage, abv, sweet, bitter, sour, base } = query;
+      const { limit, skip } = setParameter(perPage, page);
       const cursorValues = Number(cursorValue);
-      const perPages = Number(perPage);
       const dateFromId = cursorId ? new Date(parseInt(cursorId.substring(0, 8), 16) * 1000) : null;
       const ranges = {
          1: [1, 2],
@@ -84,6 +86,7 @@ const cocktailService = {
       if (sweet) option.sweet = { $in: ranges[sweet] };
       if (bitter) option.bitter = { $in: ranges[bitter] };
       if (sour) option.sour = { $in: ranges[sour] };
+
       let foundBase;
       if (!base) {
          foundBase = await Base.find({}).select('_id').lean();
@@ -107,14 +110,16 @@ const cocktailService = {
          const condition1 = { [key]: { $lt: value } };
          const condition2 = { [key]: value };
          if (key !== 'createdAt') condition2.createdAt = { $lt: dateFromId };
-         matchData.$and.push({ $or: [condition1, condition2, { _id: { $ne: new mongoose.Types.ObjectId(cursorId) } }] });
+         matchData.$and.push({ $or: [condition1, condition2,] });
       };
 
       if (cursorId && cursorValues) {
+         matchData.$and.push({ _id: { $ne: new mongoose.Types.ObjectId(cursorId) } });
          if (sort === 'review') addCursorCondition('reviewCount', cursorValues);
          else if (sort === 'rating') addCursorCondition('avgRating', cursorValues);
          else addCursorCondition('createdAt', dateFromId);
       } else if (cursorId) {
+         matchData.$and.push({ _id: { $ne: new mongoose.Types.ObjectId(cursorId) } });
          addCursorCondition('createdAt', dateFromId);
       }
       const pipelineCount = [
@@ -123,43 +128,72 @@ const cocktailService = {
          { $count: 'total' }
       ];
       const pipelineData = [
+         { $match: matchData },
          { $sort: sortObj },
-         { $project: { _id: 1, name: 1, avgRating: 1, reviewCount: 1, createdAt: 1, image: 1 } },
-         { $limit: perPages || 6 },
+         { $project: { _id: 1, name: 1, avgRating: 1, reviewCount: 1, createdAt: 1, image: 1, wishes: 1 } },
       ];
 
-      if (matchData.$and.length === 1) {
-         pipelineData.unshift({ $match: matchData });
+      if (page) {
+         pipelineData.push({ $skip: skip });
       }
+      pipelineData.push({ $limit: limit });
+
       const cocktails = await Cocktail.aggregate(pipelineData);
       const total = await Cocktail.aggregate(pipelineCount);
-      const results = { cocktails, };
+      let userId = user ? user.id.toString() : '';
+      let cocktailWishes = cocktails.map(cocktail => {
+         const { wishes, ...rest } = cocktail;
+         return {
+            ...rest,
+            isWished: Array.isArray(wishes) && wishes.map(wish => wish.toString()).includes(userId),
+         };
+      });
+      let cocktailSize;
+      if (total.length === 0) cocktailSize = 0;
+      else cocktailSize = total[0].total;
+      const results = { cocktailSize, cocktails: cocktailWishes };
       return results;
    },
    //* 칵테일 상세 조회
-   async getCocktail(id) {
-      const cocktail = await Cocktail.findById(id).populate({ path: 'base', select: 'name' }).populate({ path: 'reviews', options: { limit: 2 } }).lean();
-      if (!cocktail) throw new NotFoundError('칵테일 없음');
-      cocktail.reviews = cocktail.reviews.map(review => ({
+   async getCocktail(user, id) {
+      const cocktails = await Cocktail.findById(id).populate({ path: 'base', select: 'name' }).populate({ path: 'reviews', options: { limit: 2 } }).lean();
+      if (!cocktails) throw new NotFoundError('칵테일 없음');
+      let userId = user ? user.id.toString() : '';
+      cocktails.isWished = Array.isArray(cocktails.wishes) && cocktails.wishes.map(wish => wish.toString()).includes(userId);
+      cocktails.reviews = cocktails.reviews.map(review => ({
          ...review,
+         isLiked: Array.isArray(review.likes) && review.likes.map(like => like.toString()).includes(userId),
          likeCount: review.likes.length,
       }));
-      return cocktail;
+      return cocktails;
    },
    //* 칵테일 등록
    async createCocktail(data) {
-      const { name, base, image, description, ingredient, tags, recipes, abv, sweet, bitter, sour } = data;
+      const { name, base, newImageNames, recipeImageNames, description, ingredient, tags, content, abv, sweet, bitter, sour } = data;
       const foundCocktail = await Cocktail.findOne({ name: name }).lean();
       if (foundCocktail) throw new ConflictError('이미 등록된 칵테일');
-
+      //이미지
+      let image;
+      if (newImageNames.length !== 0 && Array.isArray(newImageNames)) {
+         image = newImageNames[0].imageName;
+      }
+      let recipes = [];
+      if (recipeImageNames.length !== 0 && Array.isArray(recipeImageNames)) {
+         for (let i = 0; i < recipes.length; i++) {
+            let recipe = {};
+            recipe.content = content[i];
+            recipe.image = recipeImageNames[i].imageName;
+            recipes.push(recipe);
+         }
+      }
       const newCocktail = new Cocktail({ name, base, image, description, ingredient, tags, recipes, abv, sweet, bitter, sour });
       const result = await newCocktail.save();
       if (!result) throw new InternalServerError('등록 안됨');
    },
    //* 칵테일 수정
    async updateCocktail(id, data) {
-      const { name, base, image, description, ingredient, tags, recipes, abv, sweet, bitter, sour } = data;
-      const { payload, ...rest } = data;
+      const { newImageNames, recipeImageNames, ...rest } = data;
+      let { name, base, description, ingredient, tags, content, abv, sweet, bitter, sour } = rest;
       const foundCocktail = await Cocktail.findById(id).lean();
       if (!foundCocktail) throw new NotFoundError('칵테일 정보 없음');
 
@@ -169,6 +203,44 @@ const cocktailService = {
       if (isSame) {
          throw new ConflictError('같은 내용 수정');
       }
+      // 이미지
+      let image;
+      if (newImageNames.length !== 0 && Array.isArray(newImageNames)) {
+         const imagePath = path.join(__dirname, '../images', foundCocktail.image);
+         await fs.unlink(imagePath).catch(err => {
+            if (err.code !== 'ENOENT') {
+               throw new InternalServerError('이미지 삭제 실패');
+            }
+         });
+         image = newImageNames[0].imageName;
+      }
+      let recipes = [];
+      
+      let maxLength = Math.max(content.length, recipeImageNames ? recipeImageNames.length : 0);
+
+      for (let i = 0; i < maxLength; i++) {
+         let recipe = {};
+
+         if (content[i]) {
+            recipe.content = content[i];
+         }
+
+         if (recipeImageNames && recipeImageNames[i]) {
+            if (foundCocktail.recipes && foundCocktail.recipes[i] && foundCocktail.recipes[i].image) {
+               const imagePath = path.join(__dirname, '../images', foundCocktail.recipes[i].image);
+               await fs.unlink(imagePath).catch(err => {
+                  if (err.code !== 'ENOENT') {
+                     throw new InternalServerError('레시피 이미지 삭제 실패');
+                  }
+               });
+            }
+            recipe.image = recipeImageNames[i].imageName;
+         }
+
+         recipes.push(recipe);
+      }
+
+
       const updateCocktail = await Cocktail.updateOne(
          { _id: id },
          { name, base, image, description, ingredient, tags, recipes, abv, sweet, bitter, sour },
@@ -180,6 +252,25 @@ const cocktailService = {
    async deleteCocktail(id) {
       const cocktail = await Cocktail.findById(id).lean();
       if (!cocktail) throw new NotFoundError('칵테일 정보 없음');
+      //이미지
+      const imagePath = path.join(__dirname, '../images', cocktail.image);
+      await fs.unlink(imagePath).catch(err => {
+         if (err.code !== 'ENOENT') {
+            throw new InternalServerError('이미지 삭제 실패');
+         }
+      });
+
+      for (let i = 0; i < cocktail.recipes.length; i++) {
+         if (cocktail.recipes && cocktail.recipes[i] && cocktail.recipes[i].image) {
+            const imagePath = path.join(__dirname, '../images', cocktail.recipes[i].image);
+            await fs.unlink(imagePath).catch(err => {
+               if (err.code !== 'ENOENT') {
+                  throw new InternalServerError('레시피 이미지 삭제 실패');
+               }
+            });
+         }
+      }
+
       await CocktailReview.deleteMany({ cocktail: id });
       const result = await Cocktail.deleteOne({ _id: id });
       if (result.deletedCount === 0) throw new InternalServerError("칵테일 삭제 실패");
