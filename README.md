@@ -160,11 +160,13 @@ $ yarn run dev
 $ npm install
 $ npm run dev
 ```
-- [ ] 관리자로 로그인 하는 방법 
-    http://kdt-sw-7-team07.elicecoding.com/testLogin 으로 이동 후 
-    
-    id: admin pw: admin
+- 관리자로 로그인 하는 방법 
 
+http://kdt-sw-7-team07.elicecoding.com/testLogin 으로 이동
+```    
+id: admin  
+pw: admin
+```
 
 ### 🚀 버전
 ---
