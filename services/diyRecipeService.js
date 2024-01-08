@@ -100,7 +100,7 @@ const diyRecipeService = {
       ...review,
       nickname: review.user.nickname,
       isLiked: Array.isArray(review.likes) && review.likes.map(like => like.toString()).includes(userId),
-      likeCount: review.likes.length || 0,
+      likeCount: review.likes.length ?? 0,
     }));
     return diyRecipe;
   },
@@ -188,14 +188,11 @@ const diyRecipeService = {
 
       recipes.push(recipe);
     }
-    const dataKeys = Object.keys({ name, base, image, description, ingredient, tags, recipes, abv, sweet, bitter, sour, });
-    const isSame = dataKeys
-      .map((key) => foundDiyRecipe[key] === data[key])
-      .every((value) => value === true);
+    const newDiyRecipe = { name, base, image, description, ingredient, tags, recipes, abv, sweet, bitter, sour, };
+    const targetKeys = Object.keys(newDiyRecipe);
+    const isSame = targetKeys.every((key) => foundDiyRecipe[key] === newDiyRecipe[key]) && targetKeys.length === Object.keys(foundDiyRecipe).length;
+    if (isSame) throw new ConflictError('같은 내용 수정');
 
-    if (isSame) {
-      throw new ConflictError('같은 내용 수정');
-    }
     await DiyRecipe.updateOne(
       { _id: id },
       { name, base, image, description, ingredient, tags, recipes, abv, sweet, bitter, sour, },

@@ -18,8 +18,13 @@ const userService = {
    },
    //* 사용자 정보 수정
    async updateUser(userId, { email, nickname }) {
-      const user = await User.findOne({ _id: userId, deletedAt: null }).lean();
-      if (!user) throw new NotFoundError("사용자 정보 없음");
+      const foundUser = await User.findOne({ _id: userId, deletedAt: null }).lean();
+      if (!foundUser) throw new NotFoundError("사용자 정보 없음");
+
+      const newUser = { email, nickname };
+      const targetKeys = Object.keys(newUser);
+      const isSame = targetKeys.every((key) => foundUser[key] === newUser[key]) && targetKeys.length === Object.keys(foundUser).length;
+      if (isSame) throw new ConflictError('같은 내용 수정');
 
       const updatedUser = await User.updateOne(
          { _id: userId },

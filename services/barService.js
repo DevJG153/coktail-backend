@@ -54,8 +54,9 @@ const barService = {
          image = newImageNames[0].imageName;
       }
 
-      const dataKeys = Object.keys({ name, address, time, tel, x, y, image });
-      const isSame = dataKeys.map(key => foundBar[key] === { name, address, time, tel, x, y, image }[key]).every(value => value === true);
+      const newBar = { name, address, time, tel, x, y, image };
+      const targetKeys = Object.keys(newBar);
+      const isSame = targetKeys.every((key) => foundBar[key] === newBar[key]) && targetKeys.length === Object.keys(foundBar).length;
 
       if (isSame) throw new ConflictError('같은 내용 수정');
       const updateBar = await Bar.updateOne(

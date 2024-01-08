@@ -241,12 +241,11 @@ const cocktailService = {
          recipes.push(recipe);
       }
 
-      const dataKeys = Object.keys({ name, base, image, description, ingredient, tags, recipes, abv, sweet, bitter, sour });
-      const isSame = dataKeys.map(key => foundCocktail[key] === data[key]).every(value => value === true);
+      const newCocktail = { name, base, image, description, ingredient, tags, recipes, abv, sweet, bitter, sour };
+      const targetKeys = Object.keys(newCocktail);
+      const isSame = targetKeys.every((key) => foundCocktail[key] === newCocktail[key]) && targetKeys.length === Object.keys(foundCocktail).length;
+      if (isSame) throw new ConflictError('같은 내용 수정');
 
-      if (isSame) {
-         throw new ConflictError('같은 내용 수정');
-      }
       const updateCocktail = await Cocktail.updateOne(
          { _id: id },
          { name, base, image, description, ingredient, tags, recipes, abv, sweet, bitter, sour },

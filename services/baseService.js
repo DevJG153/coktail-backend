@@ -35,12 +35,6 @@ const baseService = {
       const foundBase = await Base.findById(baseId).lean();
       if (!foundBase) throw new NotFoundError('Base 정보 없음');
 
-      const dataKeys = Object.keys(data);
-      const isSame = dataKeys.map(key => foundBase[key] === data[key]).every(value => value === true);
-
-      if (isSame) {
-         throw new ConflictError('같은 내용 수정');
-      }
       let image;
       if (newImageNames.length !== 0) {
          const imagePath = path.join(__dirname, '../', foundBase.image);
@@ -51,6 +45,11 @@ const baseService = {
          });
          image = newImageNames[0].imageName;
       }
+      const newBase = { name, image };
+      const targetKeys = Object.keys(newBase);
+      const isSame = targetKeys.every((key) => foundBase[key] === newBase[key]) && targetKeys.length === Object.keys(foundBase).length;
+      if (isSame) throw new ConflictError('같은 내용 수정');
+      
       const updateBase = await Base.updateOne(
          { _id: baseId },
          { name, image, },
