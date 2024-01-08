@@ -41,13 +41,13 @@ const swaggerDocument = YAML.load(path.join(__dirname, './docs/swagger.yaml'));
 app.use('/api-docs', swaggerUi.serve, swaggerUi.setup(swaggerDocument));
 
 // error handler
-app.use(function (err, req, res, next) {
-  if (err instanceof mongoose.Error || err.status === undefined) {
-    console.log("서버 오류 :", err.message);
-    res.status(500).json({ message: '서버 오류' });
-  } else {
-    res.status(err.status || 500).json({ message: err.message });
-  }
+app.use((err, req, res, next) => {
+  const isMongooseError = err instanceof mongoose.Error; // 몽구스 에러
+  const errorStatus = err.status || 500; // 에러 상태코드 설정
+  const errorMessage = isMongooseError ? '서버 오류' : err.message; // 에러 메세지 설정
+
+  console.log(`${errorMessage} :`, err.message); // 에러 로그
+  res.status(errorStatus).json({ message: errorMessage }); // 에러 상태 응답
 });
 
 app

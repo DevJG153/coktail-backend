@@ -104,36 +104,37 @@ const userService = {
       if (!user) throw new NotFoundError('사용자 정보 없음');
 
       if (user.wishes.cocktails.map(String).includes(id.toString()) || user.wishes.diyRecipes.map(String).includes(id.toString())) {
-         return;
+         throw new ConflictError('찜 목록에 이미 아이템이 있음');
+         // return;
       }
 
-      const foundCocktail = await Cocktail.findOne({ _id: id }).lean();
-      if (foundCocktail) {
-         await User.updateOne(
-            { _id: userId },
-            { $push: { 'wishes.cocktails': id, } },
-            { runValidators: true }
-         );
-         await Cocktail.updateOne(
-            { _id: id },
-            { $push: { 'wishes': userId } },
-            { runValidators: true }
-         );
-         return;
-      }
-      const foundDiyRecipe = await DiyRecipe.findOne({ _id: id });
-      if (foundDiyRecipe) {
-         await User.updateOne(
-            { _id: userId },
-            { $push: { 'wishes.diyRecipes': id, } },
-            { runValidators: true }
-         );
-         await DiyRecipe.updateOne(
-            { _id: id },
-            { $push: { 'wishes': userId } },
-            { runValidators: true }
-         );
-         return;
+      const session = await mongoose.startSession();
+      session.startTransaction();
+      try {
+         const foundCocktail = await Cocktail.findOne({ _id: id }).session(session).lean();
+         const foundDiyRecipe = await DiyRecipe.findOne({ _id: id }).session(session).lean();
+
+         if (foundCocktail || foundDiyRecipe) {
+            const itemType = foundCocktail ? 'cocktails' : 'diyRecipes';
+            const ItemModel = foundCocktail ? Cocktail : DiyRecipe;
+
+            await User.updateOne(
+               { _id: userId },
+               { $push: { [`wishes.${itemType}`]: id } },
+               { runValidators: true, session }
+            );
+            await ItemModel.updateOne(
+               { _id: id },
+               { $push: { 'wishes': userId } },
+               { runValidators: true, session }
+            );
+         }
+         await session.commitTransaction();
+      } catch (error) {
+         await session.abortTransaction();
+         throw error;
+      } finally {
+         session.endSession();
       }
    },
    //* 사용자 찜 삭제
@@ -144,33 +145,33 @@ const userService = {
       if (!user.wishes.cocktails.map(String).includes(id.toString()) && !user.wishes.diyRecipes.map(String).includes(id.toString())) {
          return;
       }
-      const foundCocktail = await Cocktail.findOne({ _id: id });
-      if (foundCocktail) {
-         await User.updateOne(
-            { _id: userId },
-            { $pull: { 'wishes.cocktails': id, } },
-            { runValidators: true }
-         );
-         await Cocktail.updateOne(
-            { _id: id },
-            { $pull: { 'wishes': userId } },
-            { runValidators: true }
-         );
-         return;
-      }
-      const foundDiyRecipe = await DiyRecipe.findOne({ _id: id });
-      if (foundDiyRecipe) {
-         await User.updateOne(
-            { _id: userId },
-            { $pull: { 'wishes.diyRecipes': id, } },
-            { runValidators: true }
-         );
-         await DiyRecipe.updateOne(
-            { _id: id },
-            { $pull: { 'wishes': userId } },
-            { runValidators: true }
-         );
-         return;
+      const session = await mongoose.startSession();
+      session.startTransaction();
+      try {
+         const foundCocktail = await Cocktail.findOne({ _id: id }).session(session).lean();
+         const foundDiyRecipe = await DiyRecipe.findOne({ _id: id }).session(session).lean();
+
+         if (foundCocktail || foundDiyRecipe) {
+            const itemType = foundCocktail ? 'cocktails' : 'diyRecipes';
+            const ItemModel = foundCocktail ? Cocktail : DiyRecipe;
+
+            await User.updateOne(
+               { _id: userId },
+               { $pull: { [`wishes.${itemType}`]: id } },
+               { runValidators: true, session }
+            );
+            await ItemModel.updateOne(
+               { _id: id },
+               { $pull: { 'wishes': userId } },
+               { runValidators: true, session }
+            );
+         }
+         await session.commitTransaction();
+      } catch (error) {
+         await session.abortTransaction();
+         throw error;
+      } finally {
+         session.endSession();
       }
    },
    //* 사용자 권한 수정
