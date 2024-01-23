@@ -1,5 +1,5 @@
 const { default: mongoose } = require('mongoose');
-const { Base, Cocktail, CocktailReview } = require('../models');
+const { Base, Cocktail, CocktailReview, User } = require('../models');
 const { BadRequestError, NotFoundError, ConflictError, InternalServerError } = require('../utils/customError');
 const setParameter = require('../utils/setParameter');
 const fs = require('fs').promises;
@@ -7,9 +7,12 @@ const path = require('path');
 
 const cocktailService = {
    //* 맞춤 추천 칵테일
-   async getCustomCocktail(base, abv, taste, level) {
+   async getCustomCocktail(user) {
+      const userCustom = await User.findById(user._id).select('custom -_id').lean();
+      if (!Object.keys(userCustom)) throw new BadRequestError('설문조사를 하세요');
+      const { abv, base, sweet, sour, bitter } = userCustom.custom;
+
       let foundBase;
-      if (!level || level < 1 || level > 5) throw new BadRequestError("level 값 오류");
       // base 미선택시 모든 베이스를 대상
       if (!base) {
          foundBase = await Base.find({}).select('_id').lean();
@@ -21,50 +24,41 @@ const cocktailService = {
       let abvRange = {};
       switch (abv) {
          case 1:
-            abvRange = { $gte: 1, $lt: 3 };
+            abvRange = { $gte: 1, $lt: 2 };
             break;
          case 2:
             abvRange = { $gte: 3, $lt: 4 };
             break;
          case 3:
-            abvRange = { $gte: 4 };
+            abvRange = { $gte: 5 };
             break;
          default:
             throw new BadRequestError('abv 값 오류');
       }
       // 맛 설정
-      let tasteQuery = {};
-      switch (taste) {
-         case 'sweet':
-            tasteQuery = { sweet: { $gt: level } };
-            break;
-         case 'sour':
-            tasteQuery = { sour: { $gt: level } };
-            break;
-         case 'bitter':
-            tasteQuery = { bitter: { $gt: level } };
-            break;
-         default:
-            throw new BadRequestError('taste 값 오류');
-      }
+      const tasteQuery = {};
+      if (sweet) tasteQuery.sweet = { $gt: sweet };
+      if (sour) tasteQuery.sour = { $gt: sour };
+      if (bitter) tasteQuery.bitter = { $gt: bitter };
+
+      const userWishes = await User.findById(user._id).select('wishes.cocktails').lean();
 
       const cocktails = await Cocktail.find({
+         _id: { $nin: userWishes.wishes.cocktails },
          base: { $in: foundBase },
          abv: abvRange,
          ...tasteQuery
-      }).sort({ 'reviews.length': -1 }).populate('reviews').populate('base').limit(3).lean();
+      }).sort({ 'reviews.length': -1 }).select('_id name image abv sweet bitter sour avgRating').populate('reviews').populate('base').limit(3).lean();
 
       if (cocktails.length === 0) throw new NotFoundError('조건에 맞는 칵테일 없음');
 
       // 가장 인기있는 칵테일 선택
       const result = cocktails.map((item) => {
          const { reviews, wishes, ...rest } = item;
-         const avgRating = (reviews.reduce((sum, review) => sum + review.rating, 0) / reviews.length).toFixed(2);
          return {
             ...rest,
             base: rest.base.name,
             reviewCount: reviews.length,
-            avgRating: avgRating,
          };
       });
       return result;
@@ -156,15 +150,22 @@ const cocktailService = {
    },
    //* 칵테일 상세 조회
    async getCocktail(user, id) {
-      const cocktails = await Cocktail.findById(id).populate({ path: 'base', select: 'name' }).populate({ path: 'reviews', options: { limit: 2 } }).lean();
+      const cocktails = await Cocktail.findById(id)
+         .populate({ path: 'base', select: 'name' })
+         .populate({ path: 'reviews', options: { limit: 2 }, populate: { path: 'user', select: 'nickname profileColor' } }).lean();
       if (!cocktails) throw new NotFoundError('칵테일 없음');
       let userId = user ? user.id.toString() : '';
       cocktails.isWished = Array.isArray(cocktails.wishes) && cocktails.wishes.map(wish => wish.toString()).includes(userId);
-      cocktails.reviews = cocktails.reviews.map(review => ({
-         ...review,
-         isLiked: Array.isArray(review.likes) && review.likes.map(like => like.toString()).includes(userId),
-         likeCount: review.likes.length,
-      }));
+      cocktails.reviews = cocktails.reviews.map(review => {
+         const { user, ...rest } = review;
+         return {
+            ...rest,
+            nickname: review.user.nickname,
+            profileColor: review.user.profileColor,
+            isLiked: Array.isArray(review.likes) && review.likes.map(like => like.toString()).includes(userId),
+            likeCount: review.likes.length || 0,
+         };
+      });
       return cocktails;
    },
    //* 칵테일 등록
@@ -179,10 +180,16 @@ const cocktailService = {
       }
       let recipes = [];
       if (recipeImageNames.length !== 0 && Array.isArray(recipeImageNames)) {
-         for (let i = 0; i < recipes.length; i++) {
+         for (let i = 0; i < recipeImageNames.length; i++) {
             let recipe = {};
             recipe.content = content[i];
             recipe.image = recipeImageNames[i].imageName;
+            recipes.push(recipe);
+         }
+      } else {
+         for (let i = 0; i < content.length; i++) {
+            let recipe = {};
+            recipe.content = content[i];
             recipes.push(recipe);
          }
       }
@@ -197,16 +204,10 @@ const cocktailService = {
       const foundCocktail = await Cocktail.findById(id).lean();
       if (!foundCocktail) throw new NotFoundError('칵테일 정보 없음');
 
-      const dataKeys = Object.keys(rest);
-      const isSame = dataKeys.map(key => foundCocktail[key] === data[key]).some(value => value === true);
-
-      if (isSame) {
-         throw new ConflictError('같은 내용 수정');
-      }
       // 이미지
       let image;
       if (newImageNames.length !== 0 && Array.isArray(newImageNames)) {
-         const imagePath = path.join(__dirname, '../images', foundCocktail.image);
+         const imagePath = path.join(__dirname, '../', foundCocktail.image);
          await fs.unlink(imagePath).catch(err => {
             if (err.code !== 'ENOENT') {
                throw new InternalServerError('이미지 삭제 실패');
@@ -215,7 +216,7 @@ const cocktailService = {
          image = newImageNames[0].imageName;
       }
       let recipes = [];
-      
+
       let maxLength = Math.max(content.length, recipeImageNames ? recipeImageNames.length : 0);
 
       for (let i = 0; i < maxLength; i++) {
@@ -227,7 +228,7 @@ const cocktailService = {
 
          if (recipeImageNames && recipeImageNames[i]) {
             if (foundCocktail.recipes && foundCocktail.recipes[i] && foundCocktail.recipes[i].image) {
-               const imagePath = path.join(__dirname, '../images', foundCocktail.recipes[i].image);
+               const imagePath = path.join(__dirname, '../', foundCocktail.recipes[i].image);
                await fs.unlink(imagePath).catch(err => {
                   if (err.code !== 'ENOENT') {
                      throw new InternalServerError('레시피 이미지 삭제 실패');
@@ -240,7 +241,12 @@ const cocktailService = {
          recipes.push(recipe);
       }
 
+      const dataKeys = Object.keys({ name, base, image, description, ingredient, tags, recipes, abv, sweet, bitter, sour });
+      const isSame = dataKeys.map(key => foundCocktail[key] === data[key]).every(value => value === true);
 
+      if (isSame) {
+         throw new ConflictError('같은 내용 수정');
+      }
       const updateCocktail = await Cocktail.updateOne(
          { _id: id },
          { name, base, image, description, ingredient, tags, recipes, abv, sweet, bitter, sour },
@@ -253,7 +259,7 @@ const cocktailService = {
       const cocktail = await Cocktail.findById(id).lean();
       if (!cocktail) throw new NotFoundError('칵테일 정보 없음');
       //이미지
-      const imagePath = path.join(__dirname, '../images', cocktail.image);
+      const imagePath = path.join(__dirname, '../', cocktail.image);
       await fs.unlink(imagePath).catch(err => {
          if (err.code !== 'ENOENT') {
             throw new InternalServerError('이미지 삭제 실패');
@@ -262,7 +268,7 @@ const cocktailService = {
 
       for (let i = 0; i < cocktail.recipes.length; i++) {
          if (cocktail.recipes && cocktail.recipes[i] && cocktail.recipes[i].image) {
-            const imagePath = path.join(__dirname, '../images', cocktail.recipes[i].image);
+            const imagePath = path.join(__dirname, '../', cocktail.recipes[i].image);
             await fs.unlink(imagePath).catch(err => {
                if (err.code !== 'ENOENT') {
                   throw new InternalServerError('레시피 이미지 삭제 실패');

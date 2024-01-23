@@ -8,7 +8,7 @@ const getReviewListByKeyword = asyncHandler(async (req, res) => {
    const result = await reviewService.getReviewListByKeyword({ keyword, type, perPage, page });
    res.status(200).json(result);
 });
-//* 유저 리뷰 목록 조회
+//* 사용자의 리뷰 목록 조회
 const getUserReviewList = asyncHandler(async (req, res) => {
    const userId = req.user._id;
    const { cursorId, type, perPage, page } = req.query;
@@ -18,8 +18,8 @@ const getUserReviewList = asyncHandler(async (req, res) => {
 //* 리뷰 목록 조회
 const getReviewList = asyncHandler(async (req, res) => {
    const user = verifyUserToken(req);
-   const { perPage, page, id } = req.query;
-   const result = await reviewService.getReviewList(user, { perPage, page, id } );
+   const { perPage, page, id, cursorId } = req.query;
+   const result = await reviewService.getReviewList(user.id, { cursorId, perPage, page, id });
    res.status(200).json(result);
 });
 //* 리뷰 등록
@@ -27,8 +27,8 @@ const createReview = asyncHandler(async (req, res) => {
    const userId = req.user._id;
    const itemId = req.params.id;
    const type = req.query.type;
-   const data = req.body;
-   await reviewService.createReview(userId, itemId, type, data);
+   const { content, rating, newImageNames, } = req.body;
+   await reviewService.createReview(userId, itemId, type, { content, rating, newImageNames, });
    res.status(201).json({ message: '리뷰 등록 성공' });
 });
 //* 리뷰 상세 조회
@@ -43,8 +43,8 @@ const updateReview = asyncHandler(async (req, res) => {
    const userId = req.user._id;
    const id = req.params.id;
    const type = req.query.type;
-   const data = req.body;
-   await reviewService.updateReview(userId, id, type, data);
+   const { content, rating, newImageNames } = req.body;
+   await reviewService.updateReview(userId, id, type, { content, rating, newImageNames });
    res.status(200).json({ message: '리뷰 수정 성공' });
 });
 //* 리뷰 삭제

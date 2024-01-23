@@ -91,23 +91,22 @@ const diyRecipeService = {
   async getDiyRecipe(user, id) {
     const diyRecipe = await DiyRecipe.findById(id)
       .populate({ path: 'base', select: 'name' })
-      .populate({ path: 'reviews', options: { limit: 2 } })
+      .populate({ path: 'reviews', options: { limit: 2 }, populate: { path: 'user', select: 'nickname' } })
       .lean(); //id에 맞는 레시피 찾아 리뷰정보랑 같이 반환 limit은 2
     if (!diyRecipe) throw new NotFoundError('DIY 레시피 없습니다.');
     let userId = user ? user.id.toString() : '';
     diyRecipe.isWished = Array.isArray(diyRecipe.wishes) && diyRecipe.wishes.map(wish => wish.toString()).includes(userId);
     diyRecipe.reviews = diyRecipe.reviews.map((review) => ({
       ...review,
+      nickname: review.user.nickname,
       isLiked: Array.isArray(review.likes) && review.likes.map(like => like.toString()).includes(userId),
-      likeCount: review.likes.length,
+      likeCount: review.likes.length || 0,
     }));
     return diyRecipe;
   },
   //* DIY 레시피 등록
-  async createDiyRecipe(data, user) {
-    const {
-      name, base, newImageNames, recipeImageNames, description, ingredient, tags, content, abv, sweet, bitter, sour,
-    } = data; //피드백 받았던대로 따로 가져옴
+  async createDiyRecipe(user, { name, base, newImageNames, recipeImageNames, description, ingredient, tags, content, abv, sweet, bitter, sour, }) {
+
     const foundDiyRecipe = await DiyRecipe.findOne({ name: name }).lean();
     if (foundDiyRecipe) throw new ConflictError('이미 등록된 DIY 레시피 입니다.');
     //이미지
@@ -123,8 +122,13 @@ const diyRecipeService = {
         recipe.image = recipeImageNames[i].imageName;
         recipes.push(recipe);
       }
+    } else {
+      for (let i = 0; i < content.length; i++) {
+        let recipe = {};
+        recipe.content = content[i];
+        recipes.push(recipe);
+      }
     }
-
     const newDiyRecipe = new DiyRecipe({
       name,
       user,
@@ -143,24 +147,15 @@ const diyRecipeService = {
     if (!result) throw new InternalServerError('등록 할 수 없습니다.');
   },
   //* DIY 레시피 수정
-  async updateDiyRecipe(userId, id, data) {
-    const { newImageNames, recipeImageNames, ...rest } = data;
-    let { name, base, description, ingredient, tags, content, abv, sweet, bitter, sour, } = rest;
+  async updateDiyRecipe(userId, id, newImageNames, recipeImageNames, data) {
+    let { name, base, description, ingredient, tags, content, abv, sweet, bitter, sour, } = data;
     const foundDiyRecipe = await DiyRecipe.findOne({ _id: id, user: userId }).lean();
     if (!foundDiyRecipe) throw new ForbiddenError('사용자가 작성한 레시피가 아닙니다.');
 
-    const dataKeys = Object.keys(rest);
-    const isSame = dataKeys
-      .map((key) => foundDiyRecipe[key] === data[key])
-      .some((value) => value === true);
-
-    if (isSame) {
-      throw new ConflictError('같은 내용 수정');
-    }
     //이미지
     let image;
     if (newImageNames.length !== 0 && Array.isArray(newImageNames)) {
-      const imagePath = path.join(__dirname, '../images', foundDiyRecipe.image);
+      const imagePath = path.join(__dirname, '../', foundDiyRecipe.image);
       await fs.unlink(imagePath).catch(err => {
         if (err.code !== 'ENOENT') {
           throw new InternalServerError('이미지 삭제 실패');
@@ -181,7 +176,7 @@ const diyRecipeService = {
 
       if (recipeImageNames && recipeImageNames[i]) {
         if (foundDiyRecipe.recipes && foundDiyRecipe.recipes[i] && foundDiyRecipe.recipes[i].image) {
-          const imagePath = path.join(__dirname, '../images', foundDiyRecipe.recipes[i].image);
+          const imagePath = path.join(__dirname, '../', foundDiyRecipe.recipes[i].image);
           await fs.unlink(imagePath).catch(err => {
             if (err.code !== 'ENOENT') {
               throw new InternalServerError('레시피 이미지 삭제 실패');
@@ -192,6 +187,14 @@ const diyRecipeService = {
       }
 
       recipes.push(recipe);
+    }
+    const dataKeys = Object.keys({ name, base, image, description, ingredient, tags, recipes, abv, sweet, bitter, sour, });
+    const isSame = dataKeys
+      .map((key) => foundDiyRecipe[key] === data[key])
+      .every((value) => value === true);
+
+    if (isSame) {
+      throw new ConflictError('같은 내용 수정');
     }
     await DiyRecipe.updateOne(
       { _id: id },
@@ -210,7 +213,7 @@ const diyRecipeService = {
 
     if (!diyRecipe) throw new NotFoundError('DIY 레시피 정보 없습니다.');
     //이미지
-    const imagePath = path.join(__dirname, '../images', diyRecipe.image);
+    const imagePath = path.join(__dirname, '../', diyRecipe.image);
     await fs.unlink(imagePath).catch(err => {
       if (err.code !== 'ENOENT') {
         throw new InternalServerError('이미지 삭제 실패');
@@ -219,7 +222,7 @@ const diyRecipeService = {
 
     for (let i = 0; i < diyRecipe.recipes.length; i++) {
       if (diyRecipe.recipes && diyRecipe.recipes[i] && diyRecipe.recipes[i].image) {
-        const imagePath = path.join(__dirname, '../images', diyRecipe.recipes[i].image);
+        const imagePath = path.join(__dirname, '../', diyRecipe.recipes[i].image);
         await fs.unlink(imagePath).catch(err => {
           if (err.code !== 'ENOENT') {
             throw new InternalServerError('레시피 이미지 삭제 실패');
@@ -234,9 +237,8 @@ const diyRecipeService = {
   },
   //* 사용자의 레시피 목록 조회
   async getDiyRecipeListByUser(userId, query) {
-    const { cursorId, cursorValue, page, perPage } = query;
+    const { cursorId, page, perPage } = query;
     const { skip, limit } = setParameter(perPage, page);
-    const cursorValues = Number(cursorValue);
     const dateFromId = cursorId ? new Date(parseInt(cursorId.substring(0, 8), 16) * 1000) : null;
 
     const matchData = {

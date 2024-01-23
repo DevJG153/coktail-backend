@@ -35,34 +35,73 @@ const reviewService = {
    },
 
    //* 리뷰 목록 조회
-   async getReviewList(user, { perPage, page, id }) {
+   async getReviewList(userId, { cursorId, perPage, page, id }) {
       const { limit, skip } = setParameter(perPage, page);
-      let results = [];
-      const models = [CocktailReview, DiyRecipeReview];
-      const modelNames = ['cocktail', 'diyRecipe'];
+      const dateFromId = cursorId ? new Date(parseInt(cursorId.substring(0, 8), 16) * 1000) : null;
+      const types = ['CocktailReview', 'DiyRecipeReview'];
+      let results = { total: 0, data: [] };
 
-      for (let i = 0; i < models.length; i++) {
-         const reviews = await models[i].find({ [modelNames[i]]: id })
-            .skip(skip)
-            .limit(limit)
-            .populate({ path: 'user', select: 'nickname' })
-            .lean();
-         let userId = user ? user.id.toString() : '';
-         for (let review of reviews) {
-            results.push({
-               _id: review._id,
-               nickname: review.user.nickname,
-               content: review.content,
-               images: review.images,
-               rating: review.rating,
-               isLiked: Array.isArray(review.likes) && review.likes.map(like => like.toString()).includes(userId),
-               likesCount: review.likes.length,
-               createdAt: review.createdAt
+      let totalFetched = 0;
+
+      for (let type of types) {
+         if (totalFetched >= limit) break;
+
+         const Model = type === 'CocktailReview' ? CocktailReview : DiyRecipeReview;
+         let matchData = {
+            $and: [
+               { [type === 'CocktailReview' ? 'cocktail' : 'diyRecipe']: new mongoose.Types.ObjectId(id) },
+               { _id: { $ne: new mongoose.Types.ObjectId(cursorId) } }
+            ],
+         };
+
+         if (cursorId) {
+            matchData.$and.push({
+               $or: [
+                  { createdAt: { $lt: dateFromId } },
+                  { createdAt: dateFromId, _id: { $lt: cursorId } }
+               ]
             });
          }
+
+         const pipelineData = [
+            { $match: matchData },
+            { $sort: { createdAt: -1 } },
+            { $lookup: { from: type === 'CocktailReview' ? 'cocktails' : 'diyrecipes', localField: type === 'CocktailReview' ? 'cocktail' : 'diyRecipe', foreignField: '_id', as: 'item' } },
+            { $lookup: { from: 'users', localField: 'user', foreignField: '_id', as: 'user' } },
+            { $unwind: '$item' },
+            { $unwind: '$user' },
+            { $project: { _id: 1, type: type === 'CocktailReview' ? 'cocktail' : 'diyRecipe', name: '$item.name', nickname: '$user.nickname', profileColor: '$user.profileColor', muserImage: '$user.image', rating: 1, content: 1, images: 1, createdAt: 1, likes: 1 } },
+            { $skip: skip },
+            { $limit: limit - totalFetched },
+         ];
+
+         const runPipeline = async () => {
+            let data = await Model.aggregate(pipelineData);
+            data = data.map(item => {
+               const { likes, ...rest } = item;
+               return {
+                  ...rest,
+                  likeCount: likes.length,
+                  isLiked: Array.isArray(likes) && likes.map(like => like.toString()).includes(userId),
+               };
+            });
+            return data;
+         };
+
+         const data = await runPipeline();
+         totalFetched += data.length;
+
+         results.data.push(...data);
+
+         if (type === 'CocktailReview') {
+            results.total = await CocktailReview.countDocuments({ cocktail: id });
+         } else if (type === 'DiyRecipeReview') {
+            results.total = await DiyRecipeReview.countDocuments({ diyRecipe: id });
+         }
       }
-      // if (results.length === 0) throw new NotFoundError('리뷰 없음');
+
       return results;
+
    },
    //* 리뷰 상세 조회
    async getReview(userId, id) {
@@ -83,98 +122,94 @@ const reviewService = {
       }
       throw new NotFoundError('리뷰 없음');
    },
-   //* 유저 리뷰 목록 조회
+   //* 유저 리뷰 목록 조회,
    async getUserReviewList(userId, query) {
       const { cursorId, type, perPage, page } = query;
-      const { limit, skip } = setParameter(perPage, page, type);
+      const { limit, skip, types } = setParameter(perPage, page, type);
       const dateFromId = cursorId ? new Date(parseInt(cursorId.substring(0, 8), 16) * 1000) : null;
       let results = { total: 0, data: {} };
-  
-      const types = type ? [type] : ['CocktailReview', 'DiyRecipeReview'];
-  
+
       let totalFetched = 0;
-  
+
       for (let type of types) {
-          if (totalFetched >= limit) break;
-  
-          const Model = type === 'CocktailReview' ? CocktailReview : DiyRecipeReview;
-          let matchData = {
-              $and: [
-                  { user: userId },
-                  { _id: { $ne: new mongoose.Types.ObjectId(cursorId) } }
-              ],
-          };
-  
-          if (cursorId) {
-              matchData.$and.push({
-                  $or: [
-                      { createdAt: { $lt: dateFromId } },
-                      { createdAt: dateFromId, _id: { $lt: cursorId } }
-                  ]
-              });
-          }
-  
-          const pipelineData = [
-              { $match: matchData },
-              { $sort: { createdAt: -1 } },
-              { $lookup: { from: type === 'CocktailReview' ? 'cocktails' : 'diyrecipes', localField: type === 'CocktailReview' ? 'cocktail' : 'diyRecipe', foreignField: '_id', as: 'item' } },
-              { $unwind: '$item' },
-              { $project: { _id: 1, type: type === 'CocktailReview' ? 'cocktail' : 'diyRecipe', name: '$item.name', rating: 1, content: 1, images: 1, createdAt: 1, likes: 1 } },
-              { $skip: skip },
-              { $limit: limit - totalFetched },
-          ];
-  
-          const countData = { user: userId };
-  
-          const runPipeline = async () => {
-              let data = await Model.aggregate(pipelineData);
-              const size = await Model.countDocuments(countData);
-              data = data.map(item => {
-                  const { likes, ...rest } = item;
-                  return {
-                      ...rest,
-                      isLiked: Array.isArray(likes) && likes.map(like => like.toString()).includes(userId),
-                  };
-              });
-              return { size, data };
-          };
-  
-          const { size, data } = await runPipeline();
-          totalFetched += data.length;
-  
-          for (let review of data) {
-              const monthYear = `${review.createdAt.getFullYear()}-${review.createdAt.getMonth() + 1}`;
-              if (!results.data[monthYear]) {
-                  results.data[monthYear] = { date: monthYear, list: [] };
-              }
-              results.data[monthYear].list.push(review);
-          }
+         if (totalFetched >= limit) break;
+
+         const Model = type === 'CocktailReview' ? CocktailReview : DiyRecipeReview;
+         let matchData = {
+            $and: [
+               { user: userId },
+               { _id: { $ne: new mongoose.Types.ObjectId(cursorId) } }
+            ],
+         };
+
+         if (cursorId) {
+            matchData.$and.push({
+               $or: [
+                  { createdAt: { $lt: dateFromId } },
+                  { createdAt: dateFromId, _id: { $lt: cursorId } }
+               ]
+            });
+         }
+
+         const pipelineData = [
+            { $match: matchData },
+            { $sort: { createdAt: -1 } },
+            { $lookup: { from: type === 'CocktailReview' ? 'cocktails' : 'diyrecipes', localField: type === 'CocktailReview' ? 'cocktail' : 'diyRecipe', foreignField: '_id', as: 'item' } },
+            { $unwind: '$item' },
+            { $project: { _id: 1, type: type === 'CocktailReview' ? 'cocktail' : 'diyRecipe', name: '$item.name', rating: 1, content: 1, images: 1, createdAt: 1, likes: 1 } },
+            { $skip: skip },
+            { $limit: limit - totalFetched },
+         ];
+
+         const runPipeline = async () => {
+            let data = await Model.aggregate(pipelineData);
+            data = data.map(item => {
+               const { likes, ...rest } = item;
+               return {
+                  ...rest,
+                  isLiked: Array.isArray(likes) && likes.map(like => like.toString()).includes(userId),
+               };
+            });
+            return data;
+         };
+
+         const data = await runPipeline();
+         totalFetched += data.length;
+
+         for (let review of data) {
+            const monthYear = `${review.createdAt.getFullYear()}-${review.createdAt.getMonth() + 1}`;
+            if (!results.data[monthYear]) {
+               results.data[monthYear] = { date: monthYear, list: [] };
+            }
+            results.data[monthYear].list.push(review);
+            results.data[monthYear].list.sort((a, b) => b.createdAt - a.createdAt); // 최신 순으로 정렬
+         }
       }
       if (type === 'cocktails') {
-          results.total = await CocktailReview.countDocuments({ user: userId });
+         results.total = await CocktailReview.countDocuments({ user: userId });
       } else if (type === 'recipes') {
-          results.total = await DiyRecipeReview.countDocuments({ user: userId });
+         results.total = await DiyRecipeReview.countDocuments({ user: userId });
       } else {
-          results.total = await CocktailReview.countDocuments({ user: userId }) + await DiyRecipeReview.countDocuments({ user: userId });
+         results.total = await CocktailReview.countDocuments({ user: userId }) + await DiyRecipeReview.countDocuments({ user: userId });
       }
+
       results.data = Object.values(results.data);
       return results;
-  },
+   },
    //* 리뷰 수정
-   async updateReview(userId, id, type, data) {
-      const { content, rating, newImageNames } = data;
-
+   async updateReview(userId, id, type, { content, rating, newImageNames }) {
       const models = {
          'cocktails': CocktailReview,
          'recipes': DiyRecipeReview
       };
+
       const model = models[type];
       const foundReview = await model.findOne({ _id: id, user: userId }).lean();
       let images;
       if (newImageNames.length !== 0 && Array.isArray(newImageNames)) {
          for (let i = 0; i < newImageNames.length; i++) {
             if (foundReview.images && foundReview.images[i]) {
-               const imagePath = path.join(__dirname, '../images', foundReview.images[i]);
+               const imagePath = path.join(__dirname, '../', foundReview.images[i]);
                await fs.unlink(imagePath).catch(err => {
                   if (err.code !== 'ENOENT') {
                      throw new InternalServerError('이미지 삭제 실패');
@@ -195,8 +230,11 @@ const reviewService = {
    },
 
    //* 리뷰 등록
-   async createReview(userId, itemId, type, data) {
-      const { content, rating, newImageNames } = data;
+   async createReview(userId, itemId, type, { content, rating, newImageNames, }) {
+      const Model = type === 'cocktails' ? Cocktail : DiyRecipe;
+      const foundItem = await Model.findById(itemId).lean();
+      if (!foundItem) throw new NotFoundError(`${type} 정보 없음`);
+
       const models = {
          'cocktails': CocktailReview,
          'recipes': DiyRecipeReview
@@ -225,8 +263,8 @@ const reviewService = {
       });
       avgRating /= reviews.length;
       let reviewCount = reviews.length;
-      if (type === 'cocktails') await Cocktail.updateOne({ _id: itemId }, { avgRating: avgRating.toFixed(2), reviewCount: reviewCount });
-      if (type === 'recipes') await DiyRecipe.updateOne({ _id: itemId }, { avgRating: avgRating.toFixed(2), reviewCount: reviewCount });
+      if (type === 'cocktails') await Cocktail.updateOne({ _id: itemId }, { avgRating: avgRating.toFixed(1), reviewCount: reviewCount });
+      if (type === 'recipes') await DiyRecipe.updateOne({ _id: itemId }, { avgRating: avgRating.toFixed(1), reviewCount: reviewCount });
    },
    //* 리뷰 삭제
    async deleteReview(user, reviewId) {
@@ -235,7 +273,7 @@ const reviewService = {
       else cocktailReview = await CocktailReview.findById(reviewId).lean();
       if (cocktailReview) {
          for (let image of cocktailReview.images) {
-            const imagePath = path.join(__dirname, '../images', image);
+            const imagePath = path.join(__dirname, '../', image);
             await fs.unlink(imagePath).catch(err => {
                if (err.code !== 'ENOENT') {
                   throw new InternalServerError('이미지 삭제 실패');
@@ -258,7 +296,7 @@ const reviewService = {
                }
             ]);
 
-            cocktail.avgRating = result[0] ? result[0].avgRating : 0;
+            cocktail.avgRating = result[0] ? result[0].avgRating.toFixed(1) : 0;
             cocktail.reviewCount = result[0] ? result[0].reviewCount : 0;
             await cocktail.save();
             return;
@@ -270,7 +308,7 @@ const reviewService = {
       diyRecipeReview = await DiyRecipeReview.findOne({ _id: reviewId, user: user._id });
       if (diyRecipeReview) {
          for (let image of diyRecipeReview.images) {
-            const imagePath = path.join(__dirname, '../images', image);
+            const imagePath = path.join(__dirname, '../', image);
             await fs.unlink(imagePath).catch(err => {
                if (err.code !== 'ENOENT') {
                   throw new InternalServerError('이미지 삭제 실패');
@@ -292,7 +330,7 @@ const reviewService = {
                }
             ]);
 
-            diyRecipe.avgRating = result[0] ? result[0].avgRating : 0;
+            diyRecipe.avgRating = result[0] ? result[0].avgRating.toFixed(1) : 0;
             diyRecipe.reviewCount = result[0] ? result[0].reviewCount : 0;
             await diyRecipe.save();
          }

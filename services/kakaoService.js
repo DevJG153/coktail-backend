@@ -28,12 +28,15 @@ const kakaoService = {
       const data = {
          kakaoId: user.data.id,
          nickname: user.data.kakao_account.profile.nickname,
+         image: user.data.kakao_account.profile.image,
          email: user.data.kakao_account.email,
       };
 
       let checkUser = await User.findOne({ kakaoId: user.data.id, }).lean();
       // DB에 유저가 없다면 회원가입
       if (!checkUser) {
+         const colorType = ['#B2EEFF', '#FFB6B5', '#CBEDB0', '#FFE99A', '#E4D7FF'];
+         data.profileColor = colorType[Math.floor(Math.random() * colorType.length)];
          const newUser = new User(data);
          checkUser = await newUser.save();
       } else if (checkUser.deletedAt !== null) { // 사용자가 있지만 deletedAt이 null이 아닌 경우
