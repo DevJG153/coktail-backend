@@ -11,7 +11,7 @@
 | 수상 | 우수상 (2023.12.30, ㈜엘리스) |
 | 기술 | Node.js, Express, MongoDB, Mongoose, express-validator, Swagger |
 | 와이어프레임 | [Figma 보드](https://www.figma.com/design/dVYE7mWmat7LOuKg5u1LA6) |
-| API 명세서 | [`docs/swagger.yaml`](docs/swagger.yaml) |
+| API 명세서 | [`docs/swagger.yaml`](docs/swagger.yaml) (Swagger, 30개 경로. 구현을 마친 뒤 백엔드 팀원이 정리) |
 
 ## 내가 맡은 부분
 
