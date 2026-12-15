@@ -23,7 +23,7 @@
 | 계층 분리 | 칵테일 라우터 초안을 쓴 뒤, 칵테일과 DIY 레시피 코드를 라우터·컨트롤러·서비스로 분리 | [`controllers/diyRecipeController.js`](controllers/diyRecipeController.js) |
 | 요청 검증 미들웨어 | express-validator 도입. 검증 규칙을 작성해 도메인별 파일로 나누고 라우터에 연결 | [`middlewares/validators`](middlewares/validators) |
 
-- [내 커밋만 보기](https://github.com/DevJG153/coktail-backend/commits/main?author=DevJG153): 13건(머지 커밋 5건 포함), 작업 기간 2023.12.15 ~ 12.28
+- [내 커밋만 보기](https://github.com/DevJG153/coktail-backend/commits/main?author=DevJG153): 2023년 커밋 13건(머지 커밋 5건 포함), 작업 기간 12.15 ~ 12.28. 목록에는 2026년에 추가한 README 커밋도 함께 보입니다.
 - 올린 머지 요청 2건이 모두 반영됐습니다.
 - 인증(카카오 로그인), 검색, 리뷰, 이미지 업로드, 배포 등 이 밖의 백엔드 기능은 팀원이 만들었습니다.
 
